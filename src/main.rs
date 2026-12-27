@@ -2,11 +2,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::str::FromStr;
+use std::collections::HashMap;
 use alloy::{
     rpc::types::{BlockNumberOrTag, Filter},
     primitives::{
-        Address
-    }, providers::{ProviderBuilder, WsConnect, Provider, fillers}
+        Address, B256,
+    }, providers::{ProviderBuilder, WsConnect, Provider, fillers},
+    dyn_abi::EventExt,
+    json_abi::Event,
 };
 
 
@@ -55,10 +58,20 @@ async fn process_tcp(mut stream : TcpStream, provider: Arc<fillers::FillProvider
         events.push(event);
     }
 
+    let events_by_topic: HashMap<B256, Event> = events
+    .iter()
+    .map(|sig| {
+        let event = Event::parse(sig).expect("invalid event signature");
+        (event.selector(), event)
+    })
+    .collect();
+
+    let selectors: Vec<B256> = events_by_topic.keys().copied().collect();
+
     let filter = Filter::new()
-    .address(Address::from_str(&contract_addr).unwrap())
-    .events(events)
-    .from_block(BlockNumberOrTag::Latest);
+        .address(Address::from_str(&contract_addr).unwrap())
+        .event_signature(selectors)
+        .from_block(BlockNumberOrTag::Latest);
 
     let sub = provider.subscribe_logs(&filter).await?;
     let mut sub_stream = sub.into_stream();

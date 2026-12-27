@@ -1,11 +1,20 @@
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::str::FromStr;
+use alloy::{
+    rpc::types::{BlockNumberOrTag, Filter},
+    primitives::{
+        Address
+    }, providers::{ProviderBuilder, WsConnect, Provider, fillers}
+};
 
 
 
 // const PORT:&str = "127.0.0.1:8080";
 
-async fn process_tcp(mut stream : TcpStream) -> Result<(), Box<dyn std::error::Error>>{
+async fn process_tcp(mut stream : TcpStream, provider: Arc<fillers::FillProvider<fillers::JoinFill<alloy::providers::Identity, fillers::JoinFill<fillers::GasFiller, fillers::JoinFill<fillers::BlobGasFiller, fillers::JoinFill<fillers::NonceFiller, fillers::ChainIdFiller>>>>, alloy::providers::RootProvider>>)
+ -> Result<(), Box<dyn std::error::Error>>{
 
     let mut buf = [0u8; 1024];
 
@@ -46,7 +55,14 @@ async fn process_tcp(mut stream : TcpStream) -> Result<(), Box<dyn std::error::E
         events.push(event);
     }
 
-    
+    let filter = Filter::new()
+    .address(Address::from_str(&contract_addr).unwrap())
+    .events(events)
+    .from_block(BlockNumberOrTag::Latest);
+
+    let sub = provider.subscribe_logs(&filter).await?;
+    let mut sub_stream = sub.into_stream();
+
 
     Ok(())
 }
@@ -57,16 +73,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("connected to 127.0.0.1:8080");
 
+    
+    let ws = WsConnect::new("ws://127.0.0.1:8545");
+    let provider = ProviderBuilder::new().connect_ws(ws).await?;
+    let atomic_provider = Arc::new(provider);
+
         loop {
             let (stream, addr) = listener.accept().await.unwrap();
 
-
+            let provider = Arc::clone(&atomic_provider); 
             println!("Connection formed with: {}", addr);
 
             tokio::spawn(async move {
-                if let Err(e) = process_tcp(stream).await {
+
+                if let Err(e) = process_tcp(stream, provider).await {
                     eprintln!("Error handling {} : {}", addr, e);
                     }
+
                 });
             }
         
